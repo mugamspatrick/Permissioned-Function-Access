@@ -4,6 +4,7 @@
 (define-constant ERR_NOT_FOUND (err u404))
 (define-constant ERR_INVALID_ROLE (err u400))
 (define-constant ERR_CANNOT_REVOKE_SELF (err u403))
+(define-constant ERR_ROLE_EXPIRED (err u410))
 
 (define-constant ROLE_ADMIN u1)
 (define-constant ROLE_MODERATOR u2)
@@ -14,6 +15,7 @@
 (define-map protected-data (string-ascii 50) (string-ascii 200))
 (define-map user-profiles principal {username: (string-ascii 50), email: (string-ascii 100), active: bool})
 (define-map system-settings (string-ascii 50) (string-ascii 200))
+(define-map role-expiration principal uint)
 
 (define-data-var total-users uint u0)
 (define-data-var system-paused bool false)
@@ -22,9 +24,17 @@
 (define-private (is-contract-owner (user principal))
   (is-eq user CONTRACT_OWNER))
 
+(define-private (is-role-expired (user principal))
+  (let ((expiration (map-get? role-expiration user)))
+    (match expiration
+      exp (> stacks-block-height exp)
+      false)))
+
 (define-private (has-role (user principal) (required-role uint))
-  (let ((user-role (default-to u0 (map-get? user-roles user))))
-    (or (is-contract-owner user) (is-eq user-role required-role))))
+  (if (is-role-expired user)
+    false
+    (let ((user-role (default-to u0 (map-get? user-roles user))))
+      (or (is-contract-owner user) (is-eq user-role required-role)))))
 
 (define-private (has-admin-role (user principal))
   (has-role user ROLE_ADMIN))
@@ -86,6 +96,9 @@
 (define-read-only (get-contract-version)
   (var-get contract-version))
 
+(define-read-only (get-role-expiration (user principal))
+  (map-get? role-expiration user))
+
 (define-read-only (check-permission (user principal) (required-role uint))
   (has-role user required-role))
 
@@ -108,12 +121,34 @@
       (map-set user-roles user role)
       (ok true))))
 
+(define-public (assign-role-with-expiration (user principal) (role uint) (expiration-blocks uint))
+  (begin
+    (asserts! (is-valid-role role) ERR_INVALID_ROLE)
+    (asserts! (can-assign-role tx-sender role) ERR_UNAUTHORIZED)
+    (asserts! (> expiration-blocks stacks-block-height) ERR_INVALID_ROLE)
+    (let ((existing-role (map-get? user-roles user)))
+      (if (is-none existing-role)
+        (increment-user-count)
+        true)
+      (map-set user-roles user role)
+      (map-set role-expiration user expiration-blocks)
+      (ok true))))
+
+(define-public (extend-role-expiration (user principal) (new-expiration uint))
+  (begin
+    (asserts! (or (is-contract-owner tx-sender) (has-admin-role tx-sender)) ERR_UNAUTHORIZED)
+    (asserts! (is-some (map-get? user-roles user)) ERR_NOT_FOUND)
+    (asserts! (> new-expiration stacks-block-height) ERR_INVALID_ROLE)
+    (map-set role-expiration user new-expiration)
+    (ok true)))
+
 (define-public (revoke-role (user principal))
   (begin
     (asserts! (or (is-contract-owner tx-sender) (has-admin-role tx-sender)) ERR_UNAUTHORIZED)
     (asserts! (not (is-eq user tx-sender)) ERR_CANNOT_REVOKE_SELF)
     (asserts! (is-some (map-get? user-roles user)) ERR_NOT_FOUND)
     (map-delete user-roles user)
+    (map-delete role-expiration user)
     (map-delete user-profiles user)
     (decrement-user-count)
     (ok true)))
@@ -212,6 +247,20 @@
       contract-version: (var-get contract-version),
       caller-role: (get-user-role tx-sender)
     })))
+
+(define-public (cleanup-expired-roles (users (list 10 principal)))
+  (begin
+    (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
+    (ok (map cleanup-expired-role-helper users))))
+
+(define-private (cleanup-expired-role-helper (user principal))
+  (if (is-role-expired user)
+    (begin
+      (map-delete user-roles user)
+      (map-delete role-expiration user)
+      (decrement-user-count)
+      true)
+    false))
 
 (define-public (validate-access (required-role uint))
   (begin
