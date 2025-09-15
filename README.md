@@ -21,6 +21,7 @@ This MVP demonstrates how to implement robust access control patterns in Clarity
 - ⚙️ System configuration management
 - 📊 User statistics and analytics
 - 🚨 Emergency system controls
+- 🤝 Multi-signature authorization for critical operations
 
 ## 🚀 Getting Started
 
@@ -136,6 +137,35 @@ clarinet console
 (contract-call? .permissioned-function-access emergency-reset)
 ```
 
+### 🤝 Multi-signature Operations
+
+#### Create Proposals
+```clarity
+;; Create proposal for critical operations (admin role required)
+(contract-call? .permissioned-function-access create-proposal "emergency-reset" 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM "System reset proposal")
+```
+
+#### Vote on Proposals
+```clarity
+;; Vote to approve a proposal
+(contract-call? .permissioned-function-access vote-on-proposal u1 true)
+
+;; Vote to reject a proposal
+(contract-call? .permissioned-function-access vote-on-proposal u1 false)
+```
+
+#### Execute Proposals
+```clarity
+;; Execute proposal once threshold is met
+(contract-call? .permissioned-function-access execute-proposal u1)
+```
+
+#### Multi-sig Configuration
+```clarity
+;; Set approval threshold (contract owner only)
+(contract-call? .permissioned-function-access set-multisig-threshold u3)
+```
+
 ### 📊 Data Queries
 
 #### Role Information
@@ -160,6 +190,15 @@ clarinet console
 
 ;; Check system status
 (contract-call? .permissioned-function-access is-system-paused)
+
+;; Get proposal details
+(contract-call? .permissioned-function-access get-proposal u1)
+
+;; Check proposal status
+(contract-call? .permissioned-function-access get-proposal-status u1)
+
+;; Get multi-sig threshold
+(contract-call? .permissioned-function-access get-multisig-threshold)
 ```
 
 ## 🔧 Constants & Error Codes
@@ -175,6 +214,10 @@ clarinet console
 - `ERR_NOT_FOUND`: `u404` - Resource not found
 - `ERR_INVALID_ROLE`: `u400` - Invalid role specified
 - `ERR_CANNOT_REVOKE_SELF`: `u403` - Cannot revoke own role
+- `ERR_PROPOSAL_NOT_FOUND`: `u411` - Proposal does not exist
+- `ERR_PROPOSAL_EXECUTED`: `u412` - Proposal already executed
+- `ERR_ALREADY_VOTED`: `u413` - Admin has already voted
+- `ERR_INSUFFICIENT_APPROVALS`: `u414` - Not enough approvals to execute
 
 ## 🧪 Testing
 
@@ -195,6 +238,7 @@ clarinet test tests/permissioned-function-access_test.ts
 - ✅ **Contract Owner Privileges**: Ultimate control maintained by deployer
 - ✅ **Input Validation**: All inputs validated before processing
 - ✅ **Emergency Controls**: System pause and reset capabilities
+- ✅ **Multi-signature Security**: Critical operations require multiple admin approvals
 
 ## 🎓 Learning Objectives
 
@@ -204,6 +248,7 @@ This contract demonstrates:
 - 🔐 **Permission Validation**: Multiple validation patterns
 - 📊 **State Management**: Complex data structure handling
 - 🚨 **Emergency Patterns**: System control mechanisms
+- 🤝 **Multi-signature Workflows**: Collaborative decision-making processes
 
 ## 🛠️ Development
 
@@ -230,6 +275,10 @@ This contract demonstrates:
 | `delete-protected-data` | Admin+ | Delete sensitive data |
 | `pause-system` | Admin+ | Pause system operations |
 | `emergency-reset` | Owner | Emergency system reset |
+| `create-proposal` | Admin+ | Create multi-sig proposal |
+| `vote-on-proposal` | Admin+ | Vote on existing proposal |
+| `execute-proposal` | Admin+ | Execute approved proposal |
+| `set-multisig-threshold` | Owner | Configure approval threshold |
 
 ## 🤝 Contributing
 

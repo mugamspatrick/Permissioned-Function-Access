@@ -5,6 +5,10 @@
 (define-constant ERR_INVALID_ROLE (err u400))
 (define-constant ERR_CANNOT_REVOKE_SELF (err u403))
 (define-constant ERR_ROLE_EXPIRED (err u410))
+(define-constant ERR_PROPOSAL_NOT_FOUND (err u411))
+(define-constant ERR_PROPOSAL_EXECUTED (err u412))
+(define-constant ERR_ALREADY_VOTED (err u413))
+(define-constant ERR_INSUFFICIENT_APPROVALS (err u414))
 
 (define-constant ROLE_ADMIN u1)
 (define-constant ROLE_MODERATOR u2)
@@ -16,8 +20,12 @@
 (define-map user-profiles principal {username: (string-ascii 50), email: (string-ascii 100), active: bool})
 (define-map system-settings (string-ascii 50) (string-ascii 200))
 (define-map role-expiration principal uint)
+(define-map proposals uint {proposer: principal, action: (string-ascii 50), target: principal, data: (string-ascii 200), executed: bool, approval-count: uint})
+(define-map proposal-votes {proposal-id: uint, voter: principal} bool)
 
 (define-data-var total-users uint u0)
+(define-data-var next-proposal-id uint u1)
+(define-data-var multisig-threshold uint u2)
 (define-data-var system-paused bool false)
 (define-data-var contract-version (string-ascii 20) "1.0.0")
 
@@ -99,8 +107,68 @@
 (define-read-only (get-role-expiration (user principal))
   (map-get? role-expiration user))
 
+(define-read-only (get-proposal (proposal-id uint))
+  (map-get? proposals proposal-id))
+
+(define-read-only (get-proposal-vote (proposal-id uint) (voter principal))
+  (map-get? proposal-votes {proposal-id: proposal-id, voter: voter}))
+
+(define-read-only (get-multisig-threshold)
+  (var-get multisig-threshold))
+
 (define-read-only (check-permission (user principal) (required-role uint))
   (has-role user required-role))
+
+(define-public (create-proposal (action (string-ascii 50)) (target principal) (data (string-ascii 200)))
+  (begin
+    (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
+    (let ((proposal-id (var-get next-proposal-id)))
+      (map-set proposals proposal-id {
+        proposer: tx-sender,
+        action: action,
+        target: target,
+        data: data,
+        executed: false,
+        approval-count: u1
+      })
+      (map-set proposal-votes {proposal-id: proposal-id, voter: tx-sender} true)
+      (var-set next-proposal-id (+ proposal-id u1))
+      (ok proposal-id))))
+
+(define-public (vote-on-proposal (proposal-id uint) (approve bool))
+  (begin
+    (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
+    (let ((proposal (map-get? proposals proposal-id)))
+      (asserts! (is-some proposal) ERR_PROPOSAL_NOT_FOUND)
+      (let ((proposal-data (unwrap-panic proposal)))
+        (asserts! (not (get executed proposal-data)) ERR_PROPOSAL_EXECUTED)
+        (asserts! (is-none (map-get? proposal-votes {proposal-id: proposal-id, voter: tx-sender})) ERR_ALREADY_VOTED)
+        (if approve
+          (begin
+            (map-set proposal-votes {proposal-id: proposal-id, voter: tx-sender} true)
+            (map-set proposals proposal-id (merge proposal-data {approval-count: (+ (get approval-count proposal-data) u1)}))
+            (ok true))
+          (begin
+            (map-set proposal-votes {proposal-id: proposal-id, voter: tx-sender} false)
+            (ok false)))))))
+
+(define-public (execute-proposal (proposal-id uint))
+  (begin
+    (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
+    (let ((proposal (map-get? proposals proposal-id)))
+      (asserts! (is-some proposal) ERR_PROPOSAL_NOT_FOUND)
+      (let ((proposal-data (unwrap-panic proposal)))
+        (asserts! (not (get executed proposal-data)) ERR_PROPOSAL_EXECUTED)
+        (asserts! (>= (get approval-count proposal-data) (var-get multisig-threshold)) ERR_INSUFFICIENT_APPROVALS)
+        (map-set proposals proposal-id (merge proposal-data {executed: true}))
+        (ok true)))))
+
+(define-public (set-multisig-threshold (new-threshold uint))
+  (begin
+    (asserts! (is-contract-owner tx-sender) ERR_UNAUTHORIZED)
+    (asserts! (> new-threshold u0) ERR_INVALID_ROLE)
+    (var-set multisig-threshold new-threshold)
+    (ok true)))
 
 (define-public (initialize-contract)
   (begin
@@ -217,6 +285,18 @@
     (var-set contract-version new-version)
     (ok true)))
 
+(define-public (emergency-reset-proposal (proposal-id uint))
+  (begin
+    (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
+    (let ((proposal (map-get? proposals proposal-id)))
+      (asserts! (is-some proposal) ERR_PROPOSAL_NOT_FOUND)
+      (let ((proposal-data (unwrap-panic proposal)))
+        (asserts! (get executed proposal-data) ERR_PROPOSAL_EXECUTED)
+        (asserts! (is-eq (get action proposal-data) "emergency-reset") ERR_UNAUTHORIZED)
+        (var-set system-paused true)
+        (var-set total-users u0)
+        (ok true)))))
+
 (define-public (emergency-reset)
   (begin
     (asserts! (is-contract-owner tx-sender) ERR_UNAUTHORIZED)
@@ -261,6 +341,21 @@
       (decrement-user-count)
       true)
     false))
+
+(define-public (get-proposal-status (proposal-id uint))
+  (begin
+    (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
+    (let ((proposal (map-get? proposals proposal-id)))
+      (asserts! (is-some proposal) ERR_PROPOSAL_NOT_FOUND)
+      (let ((proposal-data (unwrap-panic proposal)))
+        (ok {
+          proposer: (get proposer proposal-data),
+          action: (get action proposal-data),
+          target: (get target proposal-data),
+          executed: (get executed proposal-data),
+          approval-count: (get approval-count proposal-data),
+          threshold-met: (>= (get approval-count proposal-data) (var-get multisig-threshold))
+        })))))
 
 (define-public (validate-access (required-role uint))
   (begin
