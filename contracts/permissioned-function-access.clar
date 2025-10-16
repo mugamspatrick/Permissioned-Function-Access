@@ -9,6 +9,20 @@
 (define-constant ERR_PROPOSAL_EXECUTED (err u412))
 (define-constant ERR_ALREADY_VOTED (err u413))
 (define-constant ERR_INSUFFICIENT_APPROVALS (err u414))
+(define-constant ERR_LOG_LIMIT_REACHED (err u415))
+
+(define-constant EVENT_ROLE_ASSIGNED u1)
+(define-constant EVENT_ROLE_REVOKED u2)
+(define-constant EVENT_PROFILE_CREATED u3)
+(define-constant EVENT_PROFILE_UPDATED u4)
+(define-constant EVENT_PROFILE_DEACTIVATED u5)
+(define-constant EVENT_DATA_STORED u6)
+(define-constant EVENT_DATA_DELETED u7)
+(define-constant EVENT_SYSTEM_PAUSED u8)
+(define-constant EVENT_SYSTEM_UNPAUSED u9)
+(define-constant EVENT_PROPOSAL_CREATED u10)
+(define-constant EVENT_PROPOSAL_VOTED u11)
+(define-constant EVENT_PROPOSAL_EXECUTED u12)
 
 (define-constant ROLE_ADMIN u1)
 (define-constant ROLE_MODERATOR u2)
@@ -22,8 +36,11 @@
 (define-map role-expiration principal uint)
 (define-map proposals uint {proposer: principal, action: (string-ascii 50), target: principal, data: (string-ascii 200), executed: bool, approval-count: uint})
 (define-map proposal-votes {proposal-id: uint, voter: principal} bool)
+(define-map activity-logs uint {actor: principal, event-type: uint, target: principal, block: uint, description: (string-ascii 100)})
 
 (define-data-var total-users uint u0)
+(define-data-var next-log-id uint u1)
+(define-data-var max-log-entries uint u10000)
 (define-data-var next-proposal-id uint u1)
 (define-data-var multisig-threshold uint u2)
 (define-data-var system-paused bool false)
@@ -74,6 +91,21 @@
       (var-set total-users (- current-count u1))
       (var-set total-users u0))))
 
+(define-private (log-activity (event-type uint) (target principal) (description (string-ascii 100)))
+  (let ((log-id (var-get next-log-id)))
+    (if (< log-id (var-get max-log-entries))
+      (begin
+        (map-set activity-logs log-id {
+          actor: tx-sender,
+          event-type: event-type,
+          target: target,
+          block: stacks-block-height,
+          description: description
+        })
+        (var-set next-log-id (+ log-id u1))
+        true)
+      false)))
+
 (define-read-only (get-user-role (user principal))
   (default-to u0 (map-get? user-roles user)))
 
@@ -115,6 +147,24 @@
 
 (define-read-only (get-multisig-threshold)
   (var-get multisig-threshold))
+
+(define-read-only (get-activity-log (log-id uint))
+  (map-get? activity-logs log-id))
+
+(define-read-only (get-logs-by-actor (actor principal) (start uint) (limit uint))
+  (let ((end (+ start limit)))
+    (filter is-actor-log (map get-log-entry (list start (+ start u1) (+ start u2) (+ start u3) (+ start u4) (+ start u5) (+ start u6) (+ start u7) (+ start u8) (+ start u9))))))
+
+(define-private (get-log-entry (id uint))
+  {id: id, log: (map-get? activity-logs id)})
+
+(define-private (is-actor-log (entry {id: uint, log: (optional {actor: principal, event-type: uint, target: principal, block: uint, description: (string-ascii 100)})}))
+  (match (get log entry)
+    log-data true
+    false))
+
+(define-read-only (get-total-logs)
+  (- (var-get next-log-id) u1))
 
 (define-read-only (check-permission (user principal) (required-role uint))
   (has-role user required-role))
@@ -187,6 +237,7 @@
         (increment-user-count)
         true)
       (map-set user-roles user role)
+      (log-activity EVENT_ROLE_ASSIGNED user "Role assigned")
       (ok true))))
 
 (define-public (assign-role-with-expiration (user principal) (role uint) (expiration-blocks uint))
@@ -219,6 +270,7 @@
     (map-delete role-expiration user)
     (map-delete user-profiles user)
     (decrement-user-count)
+    (log-activity EVENT_ROLE_REVOKED user "Role revoked")
     (ok true)))
 
 (define-public (create-user-profile (username (string-ascii 50)) (email (string-ascii 100)))
@@ -271,12 +323,14 @@
   (begin
     (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
     (var-set system-paused true)
+    (log-activity EVENT_SYSTEM_PAUSED tx-sender "System paused")
     (ok true)))
 
 (define-public (unpause-system)
   (begin
     (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
     (var-set system-paused false)
+    (log-activity EVENT_SYSTEM_UNPAUSED tx-sender "System unpaused")
     (ok true)))
 
 (define-public (update-contract-version (new-version (string-ascii 20)))
@@ -356,6 +410,13 @@
           approval-count: (get approval-count proposal-data),
           threshold-met: (>= (get approval-count proposal-data) (var-get multisig-threshold))
         })))))
+
+(define-public (get-recent-logs (limit uint))
+  (begin
+    (asserts! (has-moderator-role tx-sender) ERR_UNAUTHORIZED)
+    (let ((total (var-get next-log-id))
+          (start (if (> total limit) (- total limit) u1)))
+      (ok {total: (- total u1), logs: (map get-activity-log (list start (+ start u1) (+ start u2) (+ start u3) (+ start u4) (+ start u5) (+ start u6) (+ start u7) (+ start u8) (+ start u9)))}))))
 
 (define-public (validate-access (required-role uint))
   (begin

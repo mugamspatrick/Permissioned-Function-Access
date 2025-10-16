@@ -22,6 +22,7 @@ This MVP demonstrates how to implement robust access control patterns in Clarity
 - 📊 User statistics and analytics
 - 🚨 Emergency system controls
 - 🤝 Multi-signature authorization for critical operations
+- 📋 Comprehensive activity logging & audit trail system
 
 ## 🚀 Getting Started
 
@@ -166,6 +167,37 @@ clarinet console
 (contract-call? .permissioned-function-access set-multisig-threshold u3)
 ```
 
+### 📋 Activity Logging & Audit Trail
+
+The contract automatically logs all critical operations for compliance, forensics, and transparency.
+
+#### Query Activity Logs
+```clarity
+;; Get specific log entry
+(contract-call? .permissioned-function-access get-activity-log u1)
+
+;; Get recent logs (last 10 entries) - moderator role required
+(contract-call? .permissioned-function-access get-recent-logs u10)
+
+;; Get total number of logged activities
+(contract-call? .permissioned-function-access get-total-logs)
+```
+
+#### Automatically Logged Events
+- ✅ **Role Management**: All role assignments and revocations
+- ✅ **System Control**: Pause/unpause operations
+- ✅ **Profile Changes**: User profile modifications
+- ✅ **Data Operations**: Protected data storage and deletion
+- ✅ **Governance**: Multi-sig proposal lifecycle
+
+#### Log Entry Structure
+Each log entry contains:
+- **Actor**: Principal who performed the action
+- **Event Type**: Category of the activity
+- **Target**: Principal affected by the action
+- **Block Height**: When the event occurred
+- **Description**: Human-readable event description
+
 ### 📊 Data Queries
 
 #### Role Information
@@ -199,6 +231,15 @@ clarinet console
 
 ;; Get multi-sig threshold
 (contract-call? .permissioned-function-access get-multisig-threshold)
+
+;; Get activity log by ID
+(contract-call? .permissioned-function-access get-activity-log u1)
+
+;; Get recent logs (moderator role required)
+(contract-call? .permissioned-function-access get-recent-logs u10)
+
+;; Get total log count
+(contract-call? .permissioned-function-access get-total-logs)
 ```
 
 ## 🔧 Constants & Error Codes
@@ -218,6 +259,21 @@ clarinet console
 - `ERR_PROPOSAL_EXECUTED`: `u412` - Proposal already executed
 - `ERR_ALREADY_VOTED`: `u413` - Admin has already voted
 - `ERR_INSUFFICIENT_APPROVALS`: `u414` - Not enough approvals to execute
+- `ERR_LOG_LIMIT_REACHED`: `u415` - Maximum log entries reached
+
+### Event Types
+- `EVENT_ROLE_ASSIGNED`: `u1` - Role assigned to user
+- `EVENT_ROLE_REVOKED`: `u2` - Role revoked from user
+- `EVENT_PROFILE_CREATED`: `u3` - User profile created
+- `EVENT_PROFILE_UPDATED`: `u4` - User profile updated
+- `EVENT_PROFILE_DEACTIVATED`: `u5` - User profile deactivated
+- `EVENT_DATA_STORED`: `u6` - Protected data stored
+- `EVENT_DATA_DELETED`: `u7` - Protected data deleted
+- `EVENT_SYSTEM_PAUSED`: `u8` - System paused
+- `EVENT_SYSTEM_UNPAUSED`: `u9` - System unpaused
+- `EVENT_PROPOSAL_CREATED`: `u10` - Multi-sig proposal created
+- `EVENT_PROPOSAL_VOTED`: `u11` - Vote cast on proposal
+- `EVENT_PROPOSAL_EXECUTED`: `u12` - Proposal executed
 
 ## 🧪 Testing
 
@@ -239,6 +295,7 @@ clarinet test tests/permissioned-function-access_test.ts
 - ✅ **Input Validation**: All inputs validated before processing
 - ✅ **Emergency Controls**: System pause and reset capabilities
 - ✅ **Multi-signature Security**: Critical operations require multiple admin approvals
+- ✅ **Immutable Audit Trail**: Complete activity logging for compliance and forensics
 
 ## 🎓 Learning Objectives
 
@@ -249,6 +306,7 @@ This contract demonstrates:
 - 📊 **State Management**: Complex data structure handling
 - 🚨 **Emergency Patterns**: System control mechanisms
 - 🤝 **Multi-signature Workflows**: Collaborative decision-making processes
+- 📋 **Audit Trail Implementation**: Activity logging and forensic analysis
 
 ## 🛠️ Development
 
@@ -279,6 +337,9 @@ This contract demonstrates:
 | `vote-on-proposal` | Admin+ | Vote on existing proposal |
 | `execute-proposal` | Admin+ | Execute approved proposal |
 | `set-multisig-threshold` | Owner | Configure approval threshold |
+| `get-activity-log` | Any | Retrieve specific activity log |
+| `get-recent-logs` | Moderator+ | Query recent activity logs |
+| `get-total-logs` | Any | Get total log count |
 
 ## 🤝 Contributing
 
