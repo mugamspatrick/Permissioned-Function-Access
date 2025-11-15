@@ -33,6 +33,7 @@
 (define-map protected-data (string-ascii 50) (string-ascii 200))
 (define-map user-profiles principal {username: (string-ascii 50), email: (string-ascii 100), active: bool})
 (define-map system-settings (string-ascii 50) (string-ascii 200))
+(define-map role-invites uint {creator: principal, role: uint, expiry: uint, redeemed: bool, redeemer: (optional principal)})
 (define-map role-expiration principal uint)
 (define-map proposals uint {proposer: principal, action: (string-ascii 50), target: principal, data: (string-ascii 200), executed: bool, approval-count: uint})
 (define-map proposal-votes {proposal-id: uint, voter: principal} bool)
@@ -45,6 +46,7 @@
 (define-data-var multisig-threshold uint u2)
 (define-data-var system-paused bool false)
 (define-data-var contract-version (string-ascii 20) "1.0.0")
+(define-data-var next-invite-id uint u1)
 
 (define-private (is-contract-owner (user principal))
   (is-eq user CONTRACT_OWNER))
@@ -252,6 +254,42 @@
       (map-set user-roles user role)
       (map-set role-expiration user expiration-blocks)
       (ok true))))
+
+(define-read-only (get-role-invite (invite-id uint))
+  (map-get? role-invites invite-id))
+
+(define-public (create-role-invite (role uint) (expiry uint))
+  (begin
+    (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
+    (asserts! (is-valid-role role) ERR_INVALID_ROLE)
+    (asserts! (> expiry stacks-block-height) ERR_INVALID_ROLE)
+    (let ((invite-id (var-get next-invite-id)))
+      (map-set role-invites invite-id {creator: tx-sender, role: role, expiry: expiry, redeemed: false, redeemer: none})
+      (var-set next-invite-id (+ invite-id u1))
+      (ok invite-id))))
+
+(define-public (redeem-role-invite (invite-id uint))
+  (begin
+    (let ((invite (map-get? role-invites invite-id)))
+      (asserts! (is-some invite) ERR_NOT_FOUND)
+      (let ((data (unwrap-panic invite)))
+        (asserts! (not (get redeemed data)) ERR_ALREADY_EXISTS)
+        (asserts! (> (get expiry data) stacks-block-height) ERR_ROLE_EXPIRED)
+        (let ((existing-role (map-get? user-roles tx-sender)))
+          (if (is-none existing-role)
+            (increment-user-count)
+            true)
+          (map-set user-roles tx-sender (get role data))
+          (map-set role-invites invite-id (merge data {redeemed: true, redeemer: (some tx-sender)}))
+          (log-activity EVENT_ROLE_ASSIGNED tx-sender "Role assigned via invite")
+          (ok true))))))
+
+(define-public (cancel-role-invite (invite-id uint))
+  (begin
+    (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
+    (asserts! (is-some (map-get? role-invites invite-id)) ERR_NOT_FOUND)
+    (map-delete role-invites invite-id)
+    (ok true)))
 
 (define-public (extend-role-expiration (user principal) (new-expiration uint))
   (begin
