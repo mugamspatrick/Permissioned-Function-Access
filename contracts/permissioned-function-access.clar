@@ -460,3 +460,54 @@
   (begin
     (asserts! (has-role tx-sender required-role) ERR_UNAUTHORIZED)
     (ok (get-role-name required-role))))
+
+(define-constant ERR_REQUEST_PROCESSED (err u416))
+(define-constant REQUEST_STATUS_PENDING u1)
+(define-constant REQUEST_STATUS_APPROVED u2)
+(define-constant REQUEST_STATUS_REJECTED u3)
+(define-constant EVENT_ROLE_REQUESTED u13)
+(define-constant EVENT_ROLE_REQUEST_REVIEWED u14)
+
+(define-map role-requests uint {requester: principal, role: uint, reason: (string-ascii 100), status: uint, block: uint})
+(define-data-var next-request-id uint u1)
+
+(define-read-only (get-role-request (request-id uint))
+  (map-get? role-requests request-id))
+
+(define-public (request-role (role uint) (reason (string-ascii 100)))
+  (begin
+    (asserts! (is-valid-role role) ERR_INVALID_ROLE)
+    (asserts! (not (has-role tx-sender role)) ERR_ALREADY_EXISTS)
+    (let ((request-id (var-get next-request-id)))
+      (map-set role-requests request-id {requester: tx-sender, role: role, reason: reason, status: REQUEST_STATUS_PENDING, block: stacks-block-height})
+      (var-set next-request-id (+ request-id u1))
+      (log-activity EVENT_ROLE_REQUESTED tx-sender "Role requested")
+      (ok request-id))))
+
+(define-public (review-role-request (request-id uint) (approve bool))
+  (begin
+    (asserts! (has-admin-role tx-sender) ERR_UNAUTHORIZED)
+    (let ((req (map-get? role-requests request-id)))
+      (asserts! (is-some req) ERR_NOT_FOUND)
+      (let ((data (unwrap-panic req)))
+        (asserts! (is-eq (get status data) REQUEST_STATUS_PENDING) ERR_REQUEST_PROCESSED)
+        (if approve
+          (begin
+            (try! (assign-role (get requester data) (get role data)))
+            (map-set role-requests request-id (merge data {status: REQUEST_STATUS_APPROVED}))
+            (log-activity EVENT_ROLE_REQUEST_REVIEWED (get requester data) "Role request approved")
+            (ok true))
+          (begin
+            (map-set role-requests request-id (merge data {status: REQUEST_STATUS_REJECTED}))
+            (log-activity EVENT_ROLE_REQUEST_REVIEWED (get requester data) "Role request rejected")
+            (ok false)))))))
+
+(define-public (cancel-role-request (request-id uint))
+  (begin
+    (let ((req (map-get? role-requests request-id)))
+      (asserts! (is-some req) ERR_NOT_FOUND)
+      (let ((data (unwrap-panic req)))
+        (asserts! (is-eq (get requester data) tx-sender) ERR_UNAUTHORIZED)
+        (asserts! (is-eq (get status data) REQUEST_STATUS_PENDING) ERR_REQUEST_PROCESSED)
+        (map-delete role-requests request-id)
+        (ok true)))))
